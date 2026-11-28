@@ -219,7 +219,7 @@ nav button[aria-current=page] { color: var(--accent); font-weight: 600; }
 
 <script type="module">
 const $ = (s) => document.querySelector(s);
-const DEFAULT_SPACE = "ACE-Step/ACE-Step";
+const DEFAULT_SPACE = "Kansasfan/ace-step-music-studio";
 
 // ---------- 선택지 ----------
 const OPTIONS = {
@@ -377,6 +377,11 @@ const isString = (p) => kind(p) === "string" && !p.type?.enum
   && !/radio|dropdown/i.test(p.component || "") && !/literal/i.test(p.python_type?.type || "");
 const isNumber = (p) => ["number", "integer", "float", "int"].includes(kind(p));
 
+function koreanChoice(p) {
+  const choices = p.type?.enum || [...(p.python_type?.type || "").matchAll(/'([^']*)'/g)].map((m) => m[1]);
+  return choices.find((c) => /^(ko|kor|korean|한국어)$/i.test(c)) || null;
+}
+
 function planCall(api, { lyrics, style, seconds }) {
   const endpoints = Object.entries(api.named_endpoints || {});
   const score = ([name, ep]) => {
@@ -385,7 +390,10 @@ function planCall(api, { lyrics, style, seconds }) {
     let s = 1;
     if ((ep.returns || []).some((r) => /audio/i.test(r.component || ""))) s += 4;
     if (/generat|music|song|infer|call|run|predict|text2/.test(name.toLowerCase())) s += 2;
-    if (/sample|random|example|format|caption|transcri|understand|lora|train/.test(name.toLowerCase())) s -= 3;
+    if (/creat|text2|t2m/.test(name.toLowerCase())) s += 1;
+    if (/sample|random|example|format|caption|transcri|understand|lora|train|edit|modif|repaint|cover|extend|remix/.test(name.toLowerCase())) s -= 3;
+    // 원본 음악 파일을 꼭 넣어야 하는 기능(편집용)은 피한다.
+    if (ps.some((p) => /audio|file/i.test(p.component || "") && !p.parameter_has_default)) s -= 3;
     return s;
   };
   const best = endpoints.map((e) => [score(e), e]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0])[0];
@@ -402,6 +410,8 @@ function planCall(api, { lyrics, style, seconds }) {
     if (p === lyricP) payload[p.parameter_name] = lyrics;
     else if (p === styleP) payload[p.parameter_name] = style;
     else if (p === durP) payload[p.parameter_name] = seconds;
+    else if (/language/.test(text(p)) && koreanChoice(p)) payload[p.parameter_name] = koreanChoice(p);
+    else if (kind(p) === "boolean" && /instrumental/.test(text(p))) payload[p.parameter_name] = false;
     else if (!p.parameter_has_default && isString(p)) payload[p.parameter_name] = "";
   }
   return { endpoint: name, payload, mapped: { lyrics: !!lyricP, style: !!styleP, duration: !!durP } };
