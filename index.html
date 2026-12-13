@@ -377,12 +377,25 @@ const isString = (p) => kind(p) === "string" && !p.type?.enum
   && !/radio|dropdown/i.test(p.component || "") && !/literal/i.test(p.python_type?.type || "");
 const isNumber = (p) => ["number", "integer", "float", "int"].includes(kind(p));
 
+// 데모의 '생각하기'(가사·구성을 먼저 계획하는 단계) 스위치. 실패하면 이걸 끄고 다시 해 본다.
+const isThink = (p) => kind(p) === "boolean" && /think/.test(text(p));
+
+// 데모가 글로 돌려준 답(성공/실패 안내)을 모은다. 파일 주소나 긴 본문은 뺀다.
+function collectNotes(v, out = []) {
+  if (typeof v === "string") {
+    const t = v.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    if (t.length > 3 && t.length < 300 && !/^https?:|^\//.test(t) && !/^[-\d.,\s]+$/.test(t) && !out.includes(t)) out.push(t);
+  } else if (Array.isArray(v)) v.forEach((x) => collectNotes(x, out));
+  else if (v && typeof v === "object" && v.__type__ === "update") collectNotes(v.value, out);
+  return out;
+}
+
 function koreanChoice(p) {
   const choices = p.type?.enum || [...(p.python_type?.type || "").matchAll(/'([^']*)'/g)].map((m) => m[1]);
   return choices.find((c) => /^(ko|kor|korean|한국어)$/i.test(c)) || null;
 }
 
-function planCall(api, { lyrics, style, seconds }) {
+function planCall(api, { lyrics, style, seconds, think = true }) {
   const endpoints = Object.entries(api.named_endpoints || {});
   const score = ([name, ep]) => {
     const ps = ep.parameters || [];
@@ -412,10 +425,11 @@ function planCall(api, { lyrics, style, seconds }) {
     else if (p === durP) payload[p.parameter_name] = seconds;
     else if (/language/.test(text(p)) && koreanChoice(p)) payload[p.parameter_name] = koreanChoice(p);
     else if (kind(p) === "boolean" && /instrumental/.test(text(p))) payload[p.parameter_name] = false;
+    else if (!think && isThink(p)) payload[p.parameter_name] = false;
     else if (isNumber(p) && /batch.?size/.test(text(p))) payload[p.parameter_name] = 1; // 한 번에 한 곡만 (사용량 절약)
     else if (!p.parameter_has_default) payload[p.parameter_name] = isString(p) ? "" : null; // 빈 칸 (참고 음악 등)
   }
-  return { endpoint: name, payload, mapped: { lyrics: !!lyricP, style: !!styleP, duration: !!durP } };
+  return { endpoint: name, payload, canSkipThink: think && ps.some(isThink), mapped: { lyrics: !!lyricP, style: !!styleP, duration: !!durP } };
 }
 
 function findAudioUrl(v) {
@@ -457,19 +471,36 @@ async function generate() {
     const space = store.get("space", DEFAULT_SPACE);
     const token = store.get("token", "");
     const app = await Client.connect(space, { ...(token ? { token } : {}), events: ["data", "status"] });
-    const plan = planCall(await app.view_api(), { lyrics, style: draft.style, seconds: pick("length") });
-    if (!plan) throw new Error("이 데모에는 가사를 받는 생성 기능이 없습니다");
-    last = "노래를 만드는 중";
-    let url = null; // 진행 중간에 오는 결과에도 음악이 들어 있을 수 있어 마지막으로 본 것을 기억한다.
-    for await (const ev of app.submit(plan.endpoint, plan.payload)) {
-      if (ev.type === "data") url = findAudioUrl(ev.data) || url;
-      else if (ev.type === "status") {
-        if (ev.stage === "error") throw new Error(ev.message || "데모에서 오류가 났습니다");
-        if (ev.stage === "pending" && ev.position > 0) last = `대기 중, 앞에 ${ev.position}명`;
-        else if (ev.stage === "generating" || ev.position === 0) last = "노래를 만드는 중";
+    const api = await app.view_api();
+    const want = { lyrics, style: draft.style, seconds: pick("length") };
+    const attempt = async (plan) => {
+      let url = null; // 진행 중간에 오는 결과에도 음악이 들어 있을 수 있어 마지막으로 본 것을 기억한다.
+      const notes = [];
+      for await (const ev of app.submit(plan.endpoint, plan.payload)) {
+        if (ev.type === "data") { url = findAudioUrl(ev.data) || url; collectNotes(ev.data, notes); }
+        else if (ev.type === "status") {
+          if (ev.stage === "error") throw new Error(ev.message || "데모에서 오류가 났습니다");
+          if (ev.stage === "pending" && ev.position > 0) last = `대기 중, 앞에 ${ev.position}명`;
+          else if (ev.stage === "generating" || ev.position === 0) last = plan.label;
+        }
       }
+      return { url, notes };
+    };
+    let plan = planCall(api, want);
+    if (!plan) throw new Error("이 데모에는 가사를 받는 생성 기능이 없습니다");
+    plan.label = last = "노래를 만드는 중";
+    let { url, notes } = await attempt(plan);
+    if (!url && plan.canSkipThink) {
+      const first = notes;
+      plan = planCall(api, { ...want, think: false });
+      plan.label = last = "다른 설정으로 다시 만드는 중";
+      ({ url, notes } = await attempt(plan));
+      notes = [...new Set([...first, ...notes])];
     }
-    if (!url) throw new Error("데모가 음악 파일을 돌려주지 않았습니다");
+    if (!url) {
+      const said = notes.filter((n) => n !== lyrics && n !== draft.style).slice(-4).join(" / ");
+      throw new Error("데모가 음악 파일을 돌려주지 않았습니다" + (said ? ". 데모의 답: " + said : ""));
+    }
     last = "노래를 받아오는 중";
     const res = await fetch(url, token ? { headers: { Authorization: "Bearer " + token } } : {});
     if (!res.ok) throw new Error("음악 파일을 받지 못했습니다 (" + res.status + ")");
@@ -563,7 +594,7 @@ async function renderAlbum() {
 }
 
 refresh();
-window.__app = { planCall, findAudioUrl, generate };
+window.__app = { planCall, findAudioUrl, collectNotes, generate };
 </script>
 </body>
 </html>
