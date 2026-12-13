@@ -219,7 +219,7 @@ nav button[aria-current=page] { color: var(--accent); font-weight: 600; }
 
 <script type="module">
 const $ = (s) => document.querySelector(s);
-const DEFAULT_SPACE = "Kansasfan/ace-step-music-studio";
+const DEFAULT_SPACE = "ACE-Music/Ace-Step-v1.5";
 
 // ---------- 선택지 ----------
 const OPTIONS = {
@@ -412,7 +412,8 @@ function planCall(api, { lyrics, style, seconds }) {
     else if (p === durP) payload[p.parameter_name] = seconds;
     else if (/language/.test(text(p)) && koreanChoice(p)) payload[p.parameter_name] = koreanChoice(p);
     else if (kind(p) === "boolean" && /instrumental/.test(text(p))) payload[p.parameter_name] = false;
-    else if (!p.parameter_has_default && isString(p)) payload[p.parameter_name] = "";
+    else if (isNumber(p) && /batch.?size/.test(text(p))) payload[p.parameter_name] = 1; // 한 번에 한 곡만 (사용량 절약)
+    else if (!p.parameter_has_default) payload[p.parameter_name] = isString(p) ? "" : null; // 빈 칸 (참고 음악 등)
   }
   return { endpoint: name, payload, mapped: { lyrics: !!lyricP, style: !!styleP, duration: !!durP } };
 }
@@ -459,16 +460,15 @@ async function generate() {
     const plan = planCall(await app.view_api(), { lyrics, style: draft.style, seconds: pick("length") });
     if (!plan) throw new Error("이 데모에는 가사를 받는 생성 기능이 없습니다");
     last = "노래를 만드는 중";
-    let output = null;
+    let url = null; // 진행 중간에 오는 결과에도 음악이 들어 있을 수 있어 마지막으로 본 것을 기억한다.
     for await (const ev of app.submit(plan.endpoint, plan.payload)) {
-      if (ev.type === "data") output = ev.data;
+      if (ev.type === "data") url = findAudioUrl(ev.data) || url;
       else if (ev.type === "status") {
         if (ev.stage === "error") throw new Error(ev.message || "데모에서 오류가 났습니다");
         if (ev.stage === "pending" && ev.position > 0) last = `대기 중, 앞에 ${ev.position}명`;
         else if (ev.stage === "generating" || ev.position === 0) last = "노래를 만드는 중";
       }
     }
-    const url = findAudioUrl(output);
     if (!url) throw new Error("데모가 음악 파일을 돌려주지 않았습니다");
     last = "노래를 받아오는 중";
     const res = await fetch(url, token ? { headers: { Authorization: "Bearer " + token } } : {});

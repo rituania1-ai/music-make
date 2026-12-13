@@ -16,6 +16,6 @@
 ## 알아 둘 점
 
 - 가사와 스타일은 노래를 만들 때 Hugging Face 데모 서버로 전송됩니다. 추억 메모와 앨범은 폰의 브라우저에만 저장됩니다.
-- 기본 데모는 `Kansasfan/ace-step-music-studio`(ACE-Step 1.5)이며 ‘설정’에서 다른 Space 이름이나 URL로 바꿀 수 있습니다. 앱은 데모의 API 설명을 읽어 가사, 스타일, 길이 칸을 찾아 맞춥니다.
+- 기본 데모는 공식 ACE-Step 1.5 데모 `ACE-Music/Ace-Step-v1.5`이며 ‘설정’에서 다른 Space 이름이나 URL로 바꿀 수 있습니다. 앱은 데모의 API 설명을 읽어 가사, 스타일, 길이 칸을 찾아 맞춥니다.
 - 무료 데모는 대기와 사용량 제한이 있습니다. Hugging Face 무료 계정의 토큰을 ‘설정’에 넣으면 한도가 늘어납니다.
 - `vendor/gradio-client.js`는 `@gradio/client` 2.8.0을 한 파일로 묶은 것입니다(Apache-2.0).
