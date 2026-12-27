@@ -381,13 +381,30 @@ const isNumber = (p) => ["number", "integer", "float", "int"].includes(kind(p));
 const isThink = (p) => kind(p) === "boolean" && /think/.test(text(p));
 
 // 데모가 글로 돌려준 답(성공/실패 안내)을 모은다. 파일 주소나 긴 본문은 뺀다.
+const flatten = (v) => String(v || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 function collectNotes(v, out = []) {
   if (typeof v === "string") {
-    const t = v.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    const t = flatten(v);
     if (t.length > 3 && t.length < 300 && !/^https?:|^\//.test(t) && !/^[-\d.,\s]+$/.test(t) && !out.includes(t)) out.push(t);
   } else if (Array.isArray(v)) v.forEach((x) => collectNotes(x, out));
   else if (v && typeof v === "object" && v.__type__ === "update") collectNotes(v.value, out);
   return out;
+}
+
+// 데모가 우리가 보낸 가사·스타일을 그대로(또는 일부만) 되돌려준 답은 화면과 콘솔에 남기지 않는다.
+// 모아 둔 답은 줄바꿈·공백이 한 칸으로 합쳐져 있으므로 견줄 쪽도 같은 방식으로 정리한다.
+function dropEchoes(notes, lyrics, style) {
+  const whole = [flatten(lyrics), flatten(style)].filter(Boolean);
+  const lines = String(lyrics || "").split("\n").map(flatten).filter((l) => l.length >= 6 && !/^\[[^\]]*\]$/.test(l));
+  return notes.filter((n) => !whole.some((w) => w.includes(n) || n.includes(w)) && !lines.some((l) => n.includes(l)));
+}
+
+// 토큰은 연결한 Space 쪽(https 의 *.hf.space, huggingface.co)으로만 보낸다.
+function tokenAllowed(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && /(^|\.)(hf\.space|huggingface\.co)$/i.test(u.hostname);
+  } catch { return false; }
 }
 
 function koreanChoice(p) {
@@ -498,11 +515,11 @@ async function generate() {
       notes = [...new Set([...first, ...notes])];
     }
     if (!url) {
-      const said = notes.filter((n) => n !== lyrics && n !== draft.style).slice(-4).join(" / ");
+      const said = dropEchoes(notes, lyrics, draft.style).slice(-4).join(" / ");
       throw new Error("데모가 음악 파일을 돌려주지 않았습니다" + (said ? ". 데모의 답: " + said : ""));
     }
     last = "노래를 받아오는 중";
-    const res = await fetch(url, token ? { headers: { Authorization: "Bearer " + token } } : {});
+    const res = await fetch(url, token && tokenAllowed(url) ? { headers: { Authorization: "Bearer " + token } } : {});
     if (!res.ok) throw new Error("음악 파일을 받지 못했습니다 (" + res.status + ")");
     const blob = await res.blob();
     current = { blob, title: songTitle(), lyrics, style: draft.style, memory: draft.story };
