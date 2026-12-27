@@ -464,9 +464,11 @@ let current = null; // { blob, title, lyrics, style }
 let busy = false;
 function setStatus(msg, kind = "") { const el = $("#gen-status"); el.textContent = msg; el.className = "status " + kind; }
 
+const errText = (err) => String(err?.message || err?.title || err || "");
+const isQuota = (err) => /quota|exceeded|GPU/i.test(errText(err));
 function explain(err) {
-  const m = String(err?.message || err?.title || err || "");
-  if (/quota|exceeded|GPU/i.test(m)) return "무료 사용량을 다 썼습니다. 잠시 뒤에 다시 하거나, 설정에 Hugging Face 토큰을 넣어 보세요.\n(" + m + ")";
+  const m = errText(err);
+  if (isQuota(err)) return "무료 사용량을 다 썼습니다. 잠시 뒤에 다시 하거나, 설정에 Hugging Face 토큰을 넣어 보세요.\n(" + m + ")";
   if (/not found|404|could not resolve|metadata/i.test(m)) return "데모를 찾지 못했습니다. 설정의 데모 주소를 확인해 주세요.\n(" + m + ")";
   if (/fetch|network|load failed/i.test(m)) return "데모에 연결하지 못했습니다. 데모가 쉬는 중이거나 인터넷이 불안정할 수 있습니다.\n(" + m + ")";
   return "노래를 만들지 못했습니다.\n(" + (m || "원인을 알 수 없습니다") + ")";
@@ -506,11 +508,18 @@ async function generate() {
     let plan = planCall(api, want);
     if (!plan) throw new Error("이 데모에는 가사를 받는 생성 기능이 없습니다");
     plan.label = last = "노래를 만드는 중";
-    let { url, notes } = await attempt(plan);
-    if (!url && plan.canSkipThink) {
+    // 첫 시도가 데모 오류로 끝나도 한 번은 다시 해 본다. 사용량 오류는 다시 해도 같으므로 바로 알린다.
+    let failed = null;
+    let { url, notes } = await attempt(plan).catch((err) => {
+      if (isQuota(err)) throw err;
+      failed = err;
+      return { url: null, notes: [] };
+    });
+    if (!url && (failed || plan.canSkipThink)) {
       const first = notes;
-      plan = planCall(api, { ...want, think: false });
-      plan.label = last = "다른 설정으로 다시 만드는 중";
+      const skipThink = plan.canSkipThink;
+      if (skipThink) plan = planCall(api, { ...want, think: false });
+      plan.label = last = skipThink ? "다른 설정으로 다시 만드는 중" : "다시 만드는 중";
       ({ url, notes } = await attempt(plan));
       notes = [...new Set([...first, ...notes])];
     }

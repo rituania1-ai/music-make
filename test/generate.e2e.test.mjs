@@ -20,7 +20,11 @@ export const Client = { async connect() { return {
   async view_api() { return { named_endpoints: { "/generate": {
     parameters: [{ parameter_name: "lyrics", label: "Lyrics", type: { type: "string" }, component: "Textbox" }],
     returns: [{ component: "Audio" }] } } }; },
-  async *submit() { for (const ev of window.__fakeEvents) yield ev; },
+  async *submit() {
+    const n = window.__fakeCalls = (window.__fakeCalls || 0) + 1;
+    const evs = Array.isArray(window.__fakeEvents[0]) ? window.__fakeEvents[n - 1] || [] : window.__fakeEvents; // 호출마다 다른 답도 줄 수 있다
+    for (const ev of evs) yield ev;
+  },
 }; } };`;
 
 let browser;
@@ -57,9 +61,10 @@ async function run({ events, lyrics }) {
   await page.waitForFunction(() => /ok|err/.test(document.querySelector("#gen-status").className));
   const status = await page.locator("#gen-status").textContent();
   const kind = await page.locator("#gen-status").getAttribute("class");
+  const calls = await page.evaluate(() => window.__fakeCalls || 0);
   await ctx.close();
   // 프리플라이트(OPTIONS)는 빼고 실제 요청만 본다.
-  return { status, kind, logs, seen };
+  return { status, kind, logs, seen, calls };
 }
 
 const audioEvent = (url) => [{ type: "data", data: [{ url, path: "/tmp/a.mp3" }] }];
@@ -98,4 +103,27 @@ test("S2: 데모가 되돌려준 여러 줄 가사·스타일은 오류 문구�
     assert.doesNotMatch(out, /가짜 이름|시험용 노랫말/, "가사가 새어 나갔다");
     assert.doesNotMatch(out, /acoustic folk/, "스타일이 새어 나갔다");
   }
+});
+
+const errorEvent = (message) => [{ type: "status", stage: "error", message }];
+const OK_URL = "https://fake-owner-fake-space.hf.space/file=/tmp/a.mp3";
+
+test("A1: 데모가 오류로 끝나면 한 번 다시 해 본다", async () => {
+  const { kind, calls } = await run({ events: [errorEvent("CUDA device-side assert"), audioEvent(OK_URL)], lyrics: LYRICS });
+  assert.equal(calls, 2);
+  assert.match(kind, /ok/);
+});
+
+test("A1: 두 번 다 오류면 두 번에서 멈추고 데모의 오류를 보여 준다", async () => {
+  const { kind, status, calls } = await run({ events: [errorEvent("first failure"), errorEvent("second failure")], lyrics: LYRICS });
+  assert.equal(calls, 2);
+  assert.match(kind, /err/);
+  assert.match(status, /second failure/);
+});
+
+test("A1: 사용량 오류면 다시 하지 않는다", async () => {
+  const { kind, status, calls } = await run({ events: [errorEvent("You have exceeded your GPU quota"), audioEvent(OK_URL)], lyrics: LYRICS });
+  assert.equal(calls, 1);
+  assert.match(kind, /err/);
+  assert.match(status, /무료 사용량/);
 });
