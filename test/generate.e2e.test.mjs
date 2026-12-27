@@ -18,9 +18,10 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".svg": "image/s
 const FAKE_CLIENT = `
 export const Client = { async connect() { return {
   async view_api() { return { named_endpoints: { "/generate": {
-    parameters: [{ parameter_name: "lyrics", label: "Lyrics", type: { type: "string" }, component: "Textbox" }],
+    parameters: [{ parameter_name: "lyrics", label: "Lyrics", type: { type: "string" }, component: "Textbox" }, ...(window.__fakeParams || [])],
     returns: [{ component: "Audio" }] } } }; },
-  async *submit() {
+  async *submit(endpoint, payload) {
+    (window.__fakePayloads ||= []).push(payload);
     const n = window.__fakeCalls = (window.__fakeCalls || 0) + 1;
     const evs = Array.isArray(window.__fakeEvents[0]) ? window.__fakeEvents[n - 1] || [] : window.__fakeEvents; // 호출마다 다른 답도 줄 수 있다
     for (const ev of evs) yield ev;
@@ -31,7 +32,7 @@ let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
-async function run({ events, lyrics }) {
+async function run({ events, lyrics, params = [] }) {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   const seen = [];   // 앱 밖으로 나간 요청
@@ -51,20 +52,22 @@ async function run({ events, lyrics }) {
       return route.fulfill({ contentType: TYPES[path.extname(file)] || "application/octet-stream", body: await readFile(path.join(ROOT, file)) });
     } catch { return route.fulfill({ status: 404, body: "" }); }
   });
-  await page.addInitScript(({ events, lyrics, token }) => {
+  await page.addInitScript(({ events, lyrics, token, params }) => {
     window.__fakeEvents = events;
+    window.__fakeParams = params;
     localStorage.setItem("fs.token", JSON.stringify(token));
     localStorage.setItem("fs.draft", JSON.stringify({ lyrics, style: "warm, acoustic folk", styleEdited: true }));
-  }, { events, lyrics, token: TOKEN });
+  }, { events, lyrics, token: TOKEN, params });
   await page.goto(APP + "/");
   await page.evaluate(() => document.querySelector("#b-generate").click());
   await page.waitForFunction(() => /ok|err/.test(document.querySelector("#gen-status").className));
   const status = await page.locator("#gen-status").textContent();
   const kind = await page.locator("#gen-status").getAttribute("class");
   const calls = await page.evaluate(() => window.__fakeCalls || 0);
+  const payloads = await page.evaluate(() => window.__fakePayloads || []);
   await ctx.close();
   // 프리플라이트(OPTIONS)는 빼고 실제 요청만 본다.
-  return { status, kind, logs, seen, calls };
+  return { status, kind, logs, seen, calls, payloads };
 }
 
 const audioEvent = (url) => [{ type: "data", data: [{ url, path: "/tmp/a.mp3" }] }];
@@ -126,4 +129,20 @@ test("A1: 사용량 오류면 다시 하지 않는다", async () => {
   assert.equal(calls, 1);
   assert.match(kind, /err/);
   assert.match(status, /무료 사용량/);
+});
+
+test("A2: 기본값 없는 칸은 종류에 맞게 채우고 null 은 파일·오디오 칸에만 넣는다", async () => {
+  const params = [
+    { parameter_name: "ref_audio", label: "Reference Audio", type: {}, component: "Audio" },
+    { parameter_name: "src_file", label: "Source", type: {}, component: "File" },
+    { parameter_name: "steps", label: "Steps", type: { type: "integer", minimum: 4 }, component: "Slider" },
+    { parameter_name: "scale", label: "Scale", type: { type: "number" }, component: "Number" },
+    { parameter_name: "use_x", label: "Use X", type: { type: "boolean" }, component: "Checkbox" },
+    { parameter_name: "fmt", label: "Format", type: { type: "string", enum: ["mp3", "wav"] }, component: "Dropdown" },
+    { parameter_name: "note", label: "Note", type: { type: "string" }, component: "Textbox" },
+    { parameter_name: "seed", label: "Seed", type: { type: "number" }, component: "Number", parameter_has_default: true, parameter_default: 7 },
+  ];
+  const { payloads } = await run({ events: audioEvent(OK_URL), lyrics: LYRICS, params });
+  const { lyrics, ...rest } = payloads[0];
+  assert.deepEqual(rest, { ref_audio: null, src_file: null, steps: 4, scale: 0, use_x: false, fmt: "mp3", note: "" });
 });
