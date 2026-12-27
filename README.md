@@ -19,3 +19,8 @@
 - 기본 데모는 공식 ACE-Step 1.5 데모 `ACE-Music/Ace-Step-v1.5`이며 ‘설정’에서 다른 Space 이름이나 URL로 바꿀 수 있습니다. 앱은 데모의 API 설명을 읽어 가사, 스타일, 길이 칸을 찾아 맞춥니다.
 - 무료 데모는 대기와 사용량 제한이 있습니다. Hugging Face 무료 계정의 토큰을 ‘설정’에 넣으면 한도가 늘어납니다.
 - `vendor/gradio-client.js`는 `@gradio/client` 2.8.0을 한 파일로 묶은 것입니다(Apache-2.0).
+- Hugging Face 토큰은 Space 주소(`*.hf.space`, `huggingface.co`)로만 보냅니다. 데모가 다른 호스트의 음악 주소를 돌려주면 토큰 없이 받습니다.
+
+## 시험
+
+`node --test test/*.test.mjs` 로 돌립니다(Playwright 와 Chromium 필요). 가짜 데모와 가짜 토큰으로 돌리며 바깥 서비스는 부르지 않습니다.
