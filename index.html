@@ -412,6 +412,16 @@ function koreanChoice(p) {
   return choices.find((c) => /^(ko|kor|korean|한국어)$/i.test(c)) || null;
 }
 
+// 기본값이 없는 칸에 넣을 빈 값. null 은 파일·오디오 칸(참고 음악 등)에만 넣고, 나머지는 종류에 맞는 값으로 채운다.
+function blankFor(p) {
+  if (/audio|file|image|video/i.test(p.component || "")) return null;
+  if (isString(p)) return "";
+  if (isNumber(p)) return Number.isFinite(p.type?.minimum) ? p.type.minimum : 0;
+  if (kind(p) === "boolean") return false;
+  const choices = p.type?.enum || [...(p.python_type?.type || "").matchAll(/'([^']*)'/g)].map((m) => m[1]);
+  return choices.length ? choices[0] : null; // 선택 칸은 첫 선택지
+}
+
 function planCall(api, { lyrics, style, seconds, think = true }) {
   const endpoints = Object.entries(api.named_endpoints || {});
   const score = ([name, ep]) => {
@@ -444,7 +454,7 @@ function planCall(api, { lyrics, style, seconds, think = true }) {
     else if (kind(p) === "boolean" && /instrumental/.test(text(p))) payload[p.parameter_name] = false;
     else if (!think && isThink(p)) payload[p.parameter_name] = false;
     else if (isNumber(p) && /batch.?size/.test(text(p))) payload[p.parameter_name] = 1; // 한 번에 한 곡만 (사용량 절약)
-    else if (!p.parameter_has_default) payload[p.parameter_name] = isString(p) ? "" : null; // 빈 칸 (참고 음악 등)
+    else if (!p.parameter_has_default) payload[p.parameter_name] = blankFor(p);
   }
   return { endpoint: name, payload, canSkipThink: think && ps.some(isThink), mapped: { lyrics: !!lyricP, style: !!styleP, duration: !!durP } };
 }
