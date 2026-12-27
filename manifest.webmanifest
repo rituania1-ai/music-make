@@ -1,0 +1,10 @@
+{
+  "name": "우리집 노래",
+  "short_name": "우리집 노래",
+  "description": "가족의 추억을 가사로, 가사를 노래로",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#f6f1ea",
+  "theme_color": "#f6f1ea",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
